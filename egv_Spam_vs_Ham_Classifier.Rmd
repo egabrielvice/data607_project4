@@ -1,0 +1,146 @@
+---
+title: "Spam vs. Ham Classification Project"
+author: "Escarlet Gabriel Vicente"
+date: "2025-11-23"
+output:
+  html_document: default
+  pdf_document: default
+---
+
+## Introduction
+The purpose of this project is to develop a text-based classifier capable of distinguishing spam emails from legitimate (“ham”) messages. Using the SpamAssassin public corpus, I implemented a full machine-learning workflow: loading raw email files, cleaning and preprocessing the text, transforming the text into a numerical format, training a Naive Bayes classifier, and evaluating its performance on unseen data.
+
+This step-by-step process demonstrates how classical text-mining techniques can be applied to build an automated spam-filtering system.
+
+## Load libraries
+Before beginning the analysis, several R packages are loaded to support the necessary text-processing and modeling steps.
+Each library fulfills a specific role:
+
+-**tm** handles text mining tasks, including corpus creation and transformations.
+
+-**tidyverse** provides tools for general data manipulation.
+
+-**e1071** contains the Naive Bayes implementation used for classification.
+
+-**caret** assists with data partitioning and performance evaluation
+
+Together, these packages allow R to read, clean, model, and evaluate large sets of unstructured email text.
+
+```{r libraries, echo=TRUE, message=FALSE, warning=FALSE}
+library(tm)
+library(tidyverse)
+library(e1071)
+library(caret)
+```
+
+## Load the data
+To ensure reproducibility, the base path is defined relative to the R Markdown file:
+
+```{r}
+base <- "./"
+```
+
+A custom function, read_emails(), automates the process of importing raw text files.
+It reads all files from a specified folder, extracts their contents, and assigns the appropriate label (“ham” or “spam”). This converts thousands of individual files into a structured dataset suitable for analysis.
+
+```{r}
+read_emails <- function(folder, label){
+  files <- list.files(paste0(base, folder), full.names = TRUE)
+  texts <- sapply(files, function(f) {
+    tryCatch(readLines(f, warn = FALSE) %>% paste(collapse=" "),
+             error = function(e) "") })
+  data.frame(text = texts, label = label, stringsAsFactors = FALSE)
+}
+
+easy <- read_emails("20021010_easy_ham/easy_ham", "ham")
+hard <- read_emails("20021010_hard_ham/hard_ham", "ham")
+spam <- read_emails("20021010_spam/spam", "spam")
+
+emails <- rbind(easy, hard, spam)
+```
+Combining all three datasets allows the analysis to move from unstructured text to a unified dataset ready for preprocessing.
+
+## Preprocess Text
+Raw emails often contain inconsistent formatting, numbers, punctuation, and other elements that add noise but little useful information.
+To clean the text, the following preprocessing steps are applied:
+
+- converting all text to lowercase
+
+- removing punctuation
+
+- removing numbers
+
+- removing common stopwords (e.g., “the”, “and”)
+
+- trimming extra whitespace
+
+These steps standardize the text and help the classifier focus on meaningful word patterns.
+```{r}
+emails$text <- iconv(emails$text, from = "", to = "UTF-8", sub = "byte")
+
+corpus <- VCorpus(VectorSource(emails$text))
+
+corpus <- tm_map(corpus, content_transformer(tolower))
+corpus <- tm_map(corpus, removePunctuation)
+corpus <- tm_map(corpus, removeNumbers)
+corpus <- tm_map(corpus, removeWords, stopwords("english"))
+corpus <- tm_map(corpus, stripWhitespace)
+```
+
+## Transform Text into a Document-Term Matrix
+After cleaning, the text must be translated into a numerical representation that can be used for modeling. The Document-Term Matrix (DTM) counts how often each word appears in each email.
+```{r}
+dtm <- DocumentTermMatrix(corpus)
+```
+Because the raw DTM contains many rare words, sparse terms are removed to reduce dimensionality and improve model performance.
+```{r}
+dtm <- removeSparseTerms(dtm, 0.99)
+```
+The DTM is then converted into a data frame, and the target label is added.
+```{r}
+df <- as.data.frame(as.matrix(dtm))
+df$label <- emails$label
+```
+
+## Train-Test Split
+To evaluate the classifier’s ability to generalize, the dataset is divided into training (80%) and testing (20%) sets.
+```{r}
+set.seed(123)
+trainIndex <- createDataPartition(df$label, p = 0.8, list = FALSE)
+train <- df[trainIndex,]
+test <- df[-trainIndex,]
+```
+This ensures that the model is assessed on data it has never seen before.
+
+## Train Naive Bayes Model
+A Naive Bayes classifier is trained using the processed features.
+This algorithm is commonly used for text classification because it performs well with high-dimensional data.
+```{r}
+model <- naiveBayes(label ~ ., data = train)
+model
+```
+
+The Naive Bayes summary displays the model’s learned structure. The prior probabilities indicate how common each class is in the training data, while the conditional probabilities show how strongly each word is associated with ham or spam. These values represent the internal decision mechanism of the classifier, but they are not interpreted individually because the table is large and the model relies on many subtle word-frequency patterns at once. Instead, the practical evaluation of model quality is obtained in the next section through predictions on the test set.
+
+## Predict on Test Set
+After training the model, the next step is to evaluate how well it performs on unseen data.
+The predictions are generated for the test set, and both the predicted labels and true labels are aligned to the same factor levels to ensure the confusion matrix is computed correctly.
+```{r}
+pred <- predict(model, newdata = test)
+
+test$label <- factor(test$label, levels = c("ham", "spam"))
+pred <- factor(pred, levels = c("ham", "spam"))
+
+confusionMatrix(pred, test$label)
+
+```
+The confusion matrix shows that the classifier correctly identified 32 ham emails and 99 spam emails, but misclassified 528 ham messages as spam. This resulted in a low overall accuracy of approximately 19.8 percent.
+
+The model’s low sensitivity for ham (0.057) suggests that it struggled to recognize legitimate messages, while its high specificity (0.99) indicates that it was much more confident in identifying spam. This imbalance is largely due to the structure of the dataset. Ham emails appear far more frequently than spam emails, and the Naive Bayes classifier relies heavily on word frequencies. Because of this, the model becomes biased toward the more dominant patterns in the training data, which leads it to predict “spam” too often.
+
+Even with its limitations, the evaluation helps illustrate common challenges in text classification, especially when dealing with imbalanced datasets and noisy text. This step completes the full modeling workflow and provides a foundation for future improvements.
+
+## Conclusion
+This project implemented a complete text-classification pipeline using the SpamAssassin corpus. After loading, cleaning, and converting the email text into a numerical format, a Naive Bayes model was trained and then evaluated on a separate test set. While the classifier was able to identify some spam messages, it struggled to correctly classify ham emails because of class imbalance and noisy raw text. These issues contributed to an overall accuracy of about 19.9 percent.
+
+Even with these limitations, the project illustrates the essential steps involved in building a spam classifier and highlights several ways the model could be improved, including TF-IDF weighting, rebalancing the dataset, or testing more advanced algorithms. Completing this workflow provided practical experience with text preprocessing, document-term matrix construction, and classical machine-learning methods for natural-language data.
